@@ -38,6 +38,7 @@ import com.github.javaparser.printer.concretesyntaxmodel.CsmElement;
 import com.github.javaparser.printer.concretesyntaxmodel.CsmIndent;
 import com.github.javaparser.printer.concretesyntaxmodel.CsmUnindent;
 import com.github.javaparser.printer.lexicalpreservation.LexicalDifferenceCalculator.CsmChild;
+import com.github.javaparser.utils.LineSeparator;
 import java.util.*;
 
 /**
@@ -54,10 +55,37 @@ public class Difference {
 
     private final List<DifferenceElement> diffElements;
 
+    /**
+     * The original elements of the NodeText being modified.
+     *
+     * <p>This is the live list returned by {@code nodeText.getElements()},
+     * not a copy. Changes made through {@code nodeText} or this list
+     * therefore immediately affect the positions of its elements.
+     */
     private final List<TextElement> originalElements;
 
+    /**
+     * Current position in {@code originalElements}.
+     *
+     * <p>Because {@code originalElements} is a live, mutable list, changes to
+     * the list can shift elements relative to this index. Consequently,
+     * {@code originalIndex} may:
+     * <ul>
+     *     <li>Increase when an original element is retained or skipped.</li>
+     *     <li>Remain unchanged when an element is removed and the next
+     *         element shifts into its position.</li>
+     *     <li>Decrease when a removal or indentation adjustment requires
+     *         moving back to an earlier position in the list.</li>
+     * </ul>
+     */
     private int originalIndex = 0;
 
+    /**
+     * Current position in {@code diffElements}.
+     *
+     * <p>This index advances when a difference element has been processed
+     * or intentionally skipped.
+     */
     private int diffIndex = 0;
 
     private final List<TextElement> indentation;
@@ -72,7 +100,7 @@ public class Difference {
         this.node = node;
         this.diffElements = diffElements;
         this.originalElements = nodeText.getElements();
-        this.indentation = LexicalPreservingPrinter.findIndentation(node);
+        this.indentation = NodeTextProvider.findIndentation(node);
     }
 
     /*
@@ -187,9 +215,18 @@ public class Difference {
 
     private boolean isEnforcingIndentationActivable(RemovedGroup removedGroup) {
         return (isLastElement(diffElements, diffIndex)
-                        || !(nextDiffElement(diffElements, diffIndex).isAdded()))
+                        || !(nextDiffElement(diffElements, diffIndex).isAdded()
+                                || isKeptWhiteSpace(nextDiffElement(diffElements, diffIndex))))
                 && originalIndex < originalElements.size()
                 && !removedGroup.isACompleteLine();
+    }
+
+    /*
+     * The whitespace that follows a removed element is not removed to enforce the indentation when the difference
+     * keeps it: for example the space between the type and the variables of "int a, b;" when the type is removed
+     */
+    private boolean isKeptWhiteSpace(DifferenceElement element) {
+        return element instanceof Kept && ((Kept) element).isWhiteSpace();
     }
 
     private boolean isRemovingIndentationActivable(RemovedGroup removedGroup) {
@@ -284,8 +321,25 @@ public class Difference {
     }
 
     /**
-     * Node that we have calculate the Difference we can apply to a concrete NodeText, modifying it according
-     * to the difference (adding and removing the elements provided).
+     * Applies the calculated differences to the original NodeText.
+     *
+     * <p>Before applying the differences, the method passes {@code diffElements}
+     * through {@link ReshuffledDiffElementExtractor}, which reorders the
+     * difference elements based on the original {@code NodeText}.
+     *
+     * <p>The method processes two sequences in parallel:
+     * <ul>
+     *     <li>{@code originalElements}, which represents the existing text.</li>
+     *     <li>{@code diffElements}, which describes the elements to keep,
+     *         remove, or add.</li>
+     * </ul>
+     *
+     * <p>{@code originalIndex} tracks the current position in the original
+     * elements, while {@code diffIndex} tracks the current difference.
+     * Depending on the operation, either cursor or both cursors may advance.
+     *
+     * <p>Elements remaining in either sequence are handled by the corresponding
+     * leftover-element methods.
      */
     void apply() {
         ReshuffledDiffElementExtractor.of(nodeText).extract(diffElements);
@@ -320,8 +374,33 @@ public class Difference {
                 }
             }
         } while (diffIndex < diffElements.size() || originalIndex < originalElements.size());
+        writeCommentsOfAddedNodes();
     }
 
+    /*
+     * Writes the comments of the added nodes in the text: the concrete syntax model does not contain them.
+     */
+    private void writeCommentsOfAddedNodes() {
+        for (DifferenceElement diffElement : diffElements) {
+            if (diffElement.isAdded() && diffElement.isChild()) {
+                Node child = ((CsmChild) diffElement.getElement()).getChild();
+                NodeTextProvider.writeCommentOfChild(child, node, nodeText);
+            }
+        }
+    }
+
+    /**
+     * Handles original elements remaining after all difference elements
+     * have been processed.
+     *
+     * Remaining whitespace and comments can be retained by advancing
+     * {@code originalIndex}. Any other remaining element indicates that
+     * the calculated difference could not account for the original text,
+     * so an exception is thrown.
+     *
+     * @return true if a leftover original element was handled;
+     *         false if there was no leftover original element
+     */
     private boolean applyLeftOverOriginalElements() {
         boolean isLeftOverElement = false;
         if (diffIndex >= diffElements.size() && originalIndex < originalElements.size()) {
@@ -337,6 +416,21 @@ public class Difference {
         return isLeftOverElement;
     }
 
+    /**
+     * Handles difference elements when no original elements remain.
+     *
+     * Kept elements are skipped because there is no corresponding original
+     * element left to process. Added elements are applied to the end of the
+     * NodeText, while Removed elements are skipped because there are no original
+     * elements left for those removal operations to act on.
+     *
+     * Indentation and unindentation operations update the indentation state
+     * instead of inserting ordinary text elements.
+     * A node added after an end of line is indented.
+     *
+     * @return true if a leftover difference element was handled;
+     *         false if there was no leftover difference element
+     */
     private boolean applyLeftOverDiffElements() {
         boolean isLeftOverElement = false;
         if (diffIndex < diffElements.size() && originalIndex >= originalElements.size()) {
@@ -350,6 +444,15 @@ public class Difference {
                 } else if (addedElement.isUnindent()) {
                     removeIndent();
                 } else {
+                    // A node that starts a line needs an indentation, because no original space is left to give it:
+                    // for example "g();" added after "break;" at the end of a switch entry is aligned with "break;".
+                    // - only a node: an added end of line or closing brace is written as is;
+                    // - only after an end of line: in "case 9 -> g();", the node follows the arrow on the same line.
+                    if (addedElement.isChild()
+                            && originalIndex > 0
+                            && originalElements.get(originalIndex - 1).isNewline()) {
+                        originalIndex = adjustIndentation(indentation, nodeText, originalIndex, false);
+                    }
                     nodeText.addElement(originalIndex, addedElement.toTextElement());
                     originalIndex++;
                 }
@@ -410,6 +513,77 @@ public class Difference {
         return removedElementsMap;
     }
 
+    /**
+     * Applies a removal operation to the current original element.
+     *
+     * <p>The method compares the current {@code Removed} difference element
+     * with the current element in the original {@code NodeText}. Depending
+     * on their types, it may remove an original element, preserve it while
+     * advancing {@code originalIndex}, or consume the removal by advancing
+     * {@code diffIndex}.
+     *
+     * <p>Examples of input and removal behavior:
+     *
+     * <ul>
+     *     <li><b>Matching child elements:</b> When removing a child from
+     *         an existing source such as {@code class Example { int oldValue; }},
+     *         if the current removed element and original element both
+     *         represent the corresponding child node, the original child
+     *         is removed and {@code diffIndex} advances.</li>
+     *
+     *     <li><b>Associated comments:</b> When removing a child that has
+     *         an associated comment, the comment can also be removed.
+     *         Removing that comment does not consume the current removal.
+     *         Processing continues at the same {@code originalIndex} and
+     *         with the same {@code diffIndex}.</li>
+     *
+     *     <li><b>Comments:</b> A comment represented as a child element
+     *         can be preserved by the child-removal logic. A comment
+     *         represented as a token is removed only if it is the comment
+     *         of the removed child.</li>
+     *
+     *     <li><b>Matching tokens:</b> When a removed token matches the
+     *         original token kind, the original token is removed and
+     *         {@code diffIndex} advances. End-of-line tokens are also
+     *         matched using the end-of-line category.</li>
+     *
+     *     <li><b>Removing multiple spaces:</b> For an original source such as
+     *         {@code int  count;}, a whitespace removal can remove an
+     *         original space or tab without advancing either cursor.
+     *         The same removal operation can therefore remove consecutive
+     *         whitespace elements at the current position.</li>
+     *
+     *     <li><b>Consuming a whitespace removal:</b> When the current
+     *         original element is not a space or tab, a whitespace,
+     *         indentation, or unindentation removal can advance
+     *         {@code diffIndex} without removing that original element.</li>
+     *
+     *     <li><b>Preserving original whitespace:</b> When the original
+     *         element is whitespace or a comment represented by a token,
+     *         {@code originalIndex} advances to preserve it. If the removal
+     *         represents a newline, {@code diffIndex} can also advance.</li>
+     * </ul>
+     *
+     * <p>Cursor advancement depends on the branch being executed. Removing
+     * an element from the live {@code originalElements} list generally leaves
+     * {@code originalIndex} at the same position because the next element
+     * shifts into it. Some indentation adjustments can move the index
+     * backwards. Preserving an original element advances
+     * {@code originalIndex}, while consuming a removal operation advances
+     * {@code diffIndex}. These actions are not interchangeable: some
+     * branches remove an element without consuming the removal, and others
+     * consume a removal without removing an original element.
+     *
+     * <p>Consecutive removals are represented by a {@link RemovedGroup}.
+     * The group provides context for indentation handling and determines
+     * whether the removal represents a complete line or part of a replacement.
+     *
+     * @param removedGroup the group containing consecutive removal operations
+     * @param removed the removal operation currently being applied
+     * @param originalElement the current element in the original text
+     * @param originalElementIsChild whether the original element is a child
+     * @param originalElementIsToken whether the original element is a token
+     */
     private void applyRemovedDiffElement(
             RemovedGroup removedGroup,
             Removed removed,
@@ -437,7 +611,7 @@ public class Difference {
                 if (originalIndex == 0 && removed.getChild().getParentNode().isPresent()) {
                     Node startingNodeForFindingIndentation = removed.getChild();
                     Node parentNode = removed.getChild().getParentNode().get();
-                    parentNodeText = LexicalPreservingPrinter.getOrCreateNodeText(parentNode);
+                    parentNodeText = NodeTextProvider.getOrCreateNodeText(parentNode);
                     // If we are trying to delete the first element of a node and that node is also the first element of
                     // the parent node, we need to look for the grandfather node which logically contains the
                     // indentation characters.
@@ -450,12 +624,13 @@ public class Difference {
                             && parentNode.getParentNode().isPresent()
                             && parentNodeText.getTextElement(0).equals(nodeText.getTextElement(originalIndex))) {
                         startingNodeForFindingIndentation = parentNode;
-                        parentNodeText = LexicalPreservingPrinter.getOrCreateNodeText(
+                        parentNodeText = NodeTextProvider.getOrCreateNodeText(
                                 parentNode.getParentNode().get());
                     }
-                    indentationTokens = LexicalPreservingPrinter.findIndentation(startingNodeForFindingIndentation);
+                    indentationTokens = NodeTextProvider.findIndentation(startingNodeForFindingIndentation);
                 }
                 nodeText.removeElement(originalIndex);
+                removeCommentAtTheEndOfTheLine(removed.getChild());
                 // When we don't try to remove a complete line
                 // and removing the element is not the first action of a replacement (removal followed by addition)
                 // (in the latter case we keep the indentation)
@@ -505,9 +680,10 @@ public class Difference {
                 }
                 diffIndex++;
             }
-        } else if (removed.isChild() && originalElement.isComment()) {
+        } else if (removed.isChild() && isCommentOf(removed.getChild(), originalElement)) {
             // removing the comment first
             nodeText.removeElement(originalIndex);
+            removeEndOfCommentLine();
             if (isRemovingIndentationActivable(removedGroup)) {
                 originalIndex = considerRemovingIndentation(nodeText, originalIndex);
             }
@@ -530,6 +706,9 @@ public class Difference {
                 && originalElement.isSpaceOrTab()) {
             // remove the current space
             nodeText.removeElement(originalIndex);
+        } else if (removed.getElement() instanceof CsmIndent && isCommentOfNextRemovedNode(originalElement)) {
+            // The comment is removed with its node
+            diffIndex++;
         } else if (originalElementIsToken && originalElement.isWhiteSpaceOrComment()) {
             originalIndex++;
             // skip the newline token which may be generated unnecessarily by the concrete syntax pattern
@@ -571,6 +750,65 @@ public class Difference {
         cleanTheLineOfLeftOverSpace(removedGroup, removed);
     }
 
+    /*
+     * Removes the comment of a node that has just been removed, and the spaces in front of it, when the comment is written
+     * further on the same line: for example after the comma in "B, // b". A comment without range is ignored, because it
+     * cannot be distinguished from the comment of another node.
+     */
+    private void removeCommentAtTheEndOfTheLine(Node removedNode) {
+        removeCommentAtTheEndOfTheLine(removedNode, node, nodeText, originalIndex);
+    }
+
+    /*
+     * Removes the comment of the removed node from the rest of the line that starts at the given index of the text of the
+     * container. When this text ends before the line, the line continues in the text of the parent of the container: for
+     * example, the comment of the last statement of a switch entry is in the text of the switch.
+     */
+    private void removeCommentAtTheEndOfTheLine(
+            Node removedNode, Node container, NodeText containerText, int startIndex) {
+        List<TextElement> elements = containerText.getElements();
+        int index = startIndex;
+        while (index < elements.size() && !elements.get(index).isNewline()) {
+            TextElement element = elements.get(index);
+            if (element.getRange().isPresent() && isCommentOf(removedNode, element)) {
+                containerText.removeElement(index);
+                // The spaces between the node and its comment are removed too
+                while (index > startIndex && elements.get(index - 1).isSpaceOrTab()) {
+                    containerText.removeElement(--index);
+                }
+                return;
+            }
+            index++;
+        }
+        Node parent = container.getParentNode().orElse(null);
+        NodeText parentText = container.getParentNode().flatMap(NodeText::of).orElse(null);
+        // The end of line is in this text, or there is no other text where the line could continue
+        if (index < elements.size() || parentText == null) {
+            return;
+        }
+        int containerIndex = parentText.tryToFindChild(container);
+        if (containerIndex != NodeText.NOT_FOUND) {
+            removeCommentAtTheEndOfTheLine(removedNode, parent, parentText, containerIndex + 1);
+        }
+    }
+
+    /*
+     * Removes the end of line that follows a comment that has just been removed, otherwise an empty line is left. When
+     * another element replaces the commented one, the spaces in front of the commented one are removed too, because the
+     * spaces in front of the comment are kept for the new element.
+     */
+    private void removeEndOfCommentLine() {
+        if (originalIndex < originalElements.size()
+                && originalElements.get(originalIndex).isNewline()) {
+            nodeText.removeElement(originalIndex);
+        }
+        while (isReplaced(diffIndex)
+                && originalIndex < originalElements.size()
+                && originalElements.get(originalIndex).isSpaceOrTab()) {
+            nodeText.removeElement(originalIndex);
+        }
+    }
+
     /**
      * Cleans the line of left over space if there is unnecessary indentation and the element will not be replaced
      */
@@ -610,12 +848,89 @@ public class Difference {
         }
     }
 
-    // note:
-    // increment originalIndex if we want to keep the original element
-    // increment diffIndex if we want to skip the diff element
+    /**
+     * Processes a difference element that should be kept in the resulting text.
+     *
+     * <p>The method compares the current {@code Kept} difference element with
+     * the current original element. Depending on their types, it advances
+     * {@code originalIndex}, {@code diffIndex}, or both to keep the original
+     * text and difference sequence synchronized.
+     *
+     * <p>Examples of input and matching behavior:
+     *
+     * <ul>
+     *     <li><b>Child matched with child:</b> For an existing source such as
+     *         {@code class Example { void run() {} }}, when both the kept
+     *         difference element and the original element represent the
+     *         corresponding child node, both {@code diffIndex} and
+     *         {@code originalIndex} advance.</li>
+     *
+     *     <li><b>Unqualified generic type:</b> For
+     *         {@code List<String> names;}, the kept type can be represented
+     *         as one child while the original text contains separate tokens.
+     *         When the original element is the {@code List} identifier and
+     *         the kept child has type arguments, the generic-type branch
+     *         advances {@code diffIndex}, skips the three subsequent tokens
+     *         {@code <}, {@code String}, and {@code >}, and advances
+     *         {@code originalIndex} past the complete type. This description
+     *         applies to unqualified generic types, not fully qualified
+     *         generic types.</li>
+     *
+     *     <li><b>Generic type without following arguments:</b> For
+     *         {@code List names;}, the original {@code List} identifier is
+     *         followed by whitespace rather than {@code <}. The generic-type
+     *         token-counting helper must only be used when type arguments
+     *         actually follow the identifier, because otherwise it could
+     *         count whitespace and the next identifier as tokens to skip.</li>
+     *
+     *     <li><b>Fully qualified type:</b> For
+     *         {@code java.lang.Object value;}, the original text represents
+     *         the type using five tokens: {@code java}, {@code .},
+     *         {@code lang}, {@code .}, and {@code Object}. When the kept
+     *         difference element represents the fully qualified type as
+     *         one child, the corresponding branch advances
+     *         {@code diffIndex}, skips the four tokens following
+     *         {@code java}, and advances {@code originalIndex} past the
+     *         complete type.</li>
+     *
+     *     <li><b>Array type:</b> For {@code String[] values;}, when the
+     *         kept child represents an array type and the original element
+     *         is the {@code String} identifier, the array-specific helper
+     *         determines how many array-related tokens must be skipped.
+     *         The method then advances {@code diffIndex} and positions
+     *         {@code originalIndex} after the array type.</li>
+     *
+     *     <li><b>Matching tokens:</b> For {@code int count;}, when the kept
+     *         token and original token have the same token kind, both
+     *         cursors advance.</li>
+     *
+     *     <li><b>Newline and whitespace:</b> When the kept element represents
+     *         a newline and the original element is a space or tab,
+     *         {@code originalIndex} advances while {@code diffIndex}
+     *         remains unchanged. This preserves the original whitespace
+     *         while continuing to search for the matching newline.</li>
+     *
+     *     <li><b>Whitespace-only difference:</b> When the kept element is
+     *         whitespace or indentation, {@code diffIndex} advances without
+     *         consuming an original element.</li>
+     * </ul>
+     *
+     * <p>Generic types, fully qualified types, and array types require special
+     * handling because one child in the difference sequence can correspond
+     * to multiple tokens in the original text. The corresponding helper
+     * methods calculate how many original tokens must be skipped.
+     *
+     * @param kept the difference element that should be retained
+     * @param originalElement the current element in the original text
+     * @param originalElementIsChild whether the original element is a child
+     * @param originalElementIsToken whether the original element is a token
+     */
     private void applyKeptDiffElement(
             Kept kept, TextElement originalElement, boolean originalElementIsChild, boolean originalElementIsToken) {
-        if (originalElement.isComment()) {
+        if (kept.isNewLine() && originalElement.isComment() && startsLine(originalIndex)) {
+            // The end of line of the model is not in the source code: it must not be searched after the comment
+            diffIndex++;
+        } else if (originalElement.isComment()) {
             originalIndex++;
         } else if (kept.isChild() && ((CsmChild) kept.getElement()).getChild() instanceof Comment) {
             diffIndex++;
@@ -705,6 +1020,53 @@ public class Difference {
     }
 
     /*
+     * Returns true if the given element is the comment, or a line of the comment, of the next node to remove.
+     */
+    private boolean isCommentOfNextRemovedNode(TextElement element) {
+        return diffElements.subList(diffIndex, diffElements.size()).stream()
+                .filter(diffElement -> diffElement.isRemoved() && diffElement.isChild())
+                .findFirst()
+                .filter(diffElement -> isCommentOf(((Removed) diffElement).getChild(), element))
+                .isPresent();
+    }
+
+    /*
+     * Returns true if the given element is the comment, or a line of the comment, of the given node.
+     */
+    private boolean isCommentOf(Node node, TextElement element) {
+        return element.isComment()
+                && node.getComment()
+                        .filter(comment -> element.getRange()
+                                .map(range -> comment.getRange()
+                                        .filter(commentRange -> commentRange.contains(range))
+                                        .isPresent())
+                                .orElse(!comment.hasRange()))
+                        .isPresent();
+    }
+
+    /*
+     * Returns true if the first element after the given index that is neither a white space nor a comment is a node.
+     */
+    private boolean isFollowedByNode(int index) {
+        int next = index + 1;
+        while (next < originalElements.size() && originalElements.get(next).isWhiteSpaceOrComment()) {
+            next++;
+        }
+        return next < originalElements.size() && originalElements.get(next).isChild();
+    }
+
+    /*
+     * Returns true if there are only spaces or tabs between the start of the line and the element at the given index.
+     */
+    private boolean startsLine(int index) {
+        int previous = index - 1;
+        while (previous >= 0 && originalElements.get(previous).isSpaceOrTab()) {
+            previous--;
+        }
+        return previous < 0 || originalElements.get(previous).isNewline();
+    }
+
+    /*
      * Returns the array level if the DifferenceElement is a CsmChild representing an ArrayType else 0
      */
     private int getArrayLevel(DifferenceElement element) {
@@ -746,9 +1108,27 @@ public class Difference {
         return typeArgs.isPresent() && typeArgs.get().size() > 0;
     }
 
-    /*
-     * Try to resolve the number of token to skip in the original list to match
-     * a ClassOrInterfaceType with a list of tokens like "java", ".", "lang", ".", "Object"
+    /**
+     * Determines how many subsequent tokens in {@code originalElements}
+     * must be skipped to synchronize a fully qualified type represented
+     * by a single child in {@code diffElements}.
+     *
+     * <p>A fully qualified type is represented by multiple tokens in the
+     * original text, separated by dots, but as a single child in the
+     * difference sequence.
+     *
+     * <p>For example, {@code java.lang.Object} consists of five tokens:
+     * {@code java}, {@code .}, {@code lang}, {@code .}, and {@code Object}.
+     * When starting at {@code java}, this method returns 4 because the
+     * remaining four tokens must be skipped.
+     *
+     * <p>The method compares the original tokens with the name components
+     * of the fully qualified type. If the tokens do not match the expected
+     * sequence, it returns 0.
+     *
+     * @param element the current token in the original elements
+     * @param kept the difference element representing the fully qualified type
+     * @return the number of subsequent tokens to skip
      */
     private int getIndexToNextTokenElement(TokenTextElement element, DifferenceElement kept) {
         // number of token to skip
@@ -777,20 +1157,33 @@ public class Difference {
         return step;
     }
 
-    /*
-     * Returns the number of tokens to skip in originalElements list to synchronize it with the DiffElements list
-     * This is due to the fact that types are considered as token in the originalElements list.
-     * For example,
-     * List<String> is represented by 4 tokens ([List][<][String][>]) while it's a CsmChild element in the DiffElements list
-     * So in this case, getIndexToNextTokenElement(..) on the [List] token returns 3 because we have to skip 3 tokens ([<][String][>]) to synchronize
-     * DiffElements list and originalElements list
-     * The end of recursivity is reached when there is no next token or if the nested diamond operators are totally managed, to take into account this type of declaration
-     * List <List<String>> l
-     * Be careful, this method must be call only if diamond operator could be found in the sequence
+    /**
+     * Returns the number of subsequent tokens to skip in {@code originalElements}
+     * to synchronize it with {@code diffElements}.
      *
-     * @Param TokenTextElement the token currently analyzed
-     * @Param int the number of nested diamond operators
-     * @return the number of token to skip in originalElements list
+     * <p>Types represented as a single child in {@code diffElements} can consist
+     * of multiple tokens in {@code originalElements}. This method counts the
+     * tokens belonging to the generic type argument declaration, including
+     * whitespace encountered while traversing it.
+     *
+     * <p>The method tracks nested angle brackets: {@code <} increases the nesting
+     * level and {@code >} decreases it. Traversal ends when the nesting level
+     * returns to zero and the next token is not whitespace.
+     *
+     * <p>This method must only be called when a generic type argument declaration
+     * follows the current type identifier. For example, starting at {@code List}
+     * in {@code List<String>}, it returns 3 to skip {@code <}, {@code String},
+     * and {@code >}. It must not be used for {@code List i}: starting at
+     * {@code List} in that input would return 2, incorrectly skipping the
+     * whitespace and the identifier {@code i}.
+     *
+     * <p>For {@code List<List<String>>}, starting at the first {@code List},
+     * it returns 6 to skip {@code <}, {@code List}, {@code <}, {@code String},
+     * {@code >}, and {@code >}.
+     *
+     * @param element the current token in the original elements
+     * @param nestedDiamondOperator the current angle-bracket nesting level
+     * @return the number of subsequent tokens to skip
      */
     private int getIndexToNextTokenElement(TokenTextElement element, int nestedDiamondOperator) {
         // number of token to skip
@@ -814,8 +1207,29 @@ public class Difference {
         return step += getIndexToNextTokenElement(new TokenTextElement(nextToken), nestedDiamondOperator);
     }
 
-    /*
-     * Returns the number of tokens to skip in originalElements list to synchronize it with the DiffElements list
+    /**
+     * Determines how many subsequent tokens in the original elements must
+     * be skipped to move past an array type declaration.
+     *
+     * The original NodeText represents array dimensions using individual
+     * bracket tokens, while the corresponding difference element can
+     * represent the entire array type as a single child.
+     *
+     * The method tracks the remaining array dimensions by decrementing
+     * {@code arrayLevel} whenever a closing square bracket ({@code ]})
+     * is encountered. It continues counting tokens until all dimensions
+     * have been traversed.
+     *
+     * Whitespace between the type and its array brackets is also counted.
+     *
+     * For example, when processing {@code int[]}, starting at {@code int},
+     * the method counts the opening and closing bracket tokens and returns 2.
+     * For {@code int[][]}, it continues until both dimensions have been
+     * traversed.
+     *
+     * @param element the current token in the original elements
+     * @param arrayLevel the number of array dimensions to traverse
+     * @return the number of subsequent tokens to skip
      */
     private int getIndexToNextTokenElementInArrayType(TokenTextElement element, int arrayLevel) {
         // number of token to skip
@@ -874,6 +1288,29 @@ public class Difference {
         }
     }
 
+    /**
+     * Applies an addition operation by inserting the corresponding text
+     * element into the original NodeText.
+     *
+     * Indentation and unindentation operations update the current indentation
+     * state instead of inserting ordinary text elements.
+     *
+     * For other additions, the insertion position depends on the surrounding
+     * original elements. The method handles several formatting situations:
+     * <ul>
+     *     <li>Restoring indentation when inserting after a line break.</li>
+     *     <li>Adding a line break and indentation after an opening brace.</li>
+     *     <li>Placing new elements correctly around trailing comments.</li>
+     *     <li>Adjusting indentation when inserting elements after existing
+     *         line breaks.</li>
+     * </ul>
+     *
+     * The original cursor is advanced as elements are inserted or existing
+     * elements are passed. The difference cursor advances after the addition
+     * has been processed.
+     *
+     * @param added the difference element describing the text to add
+     */
     private void applyAddedDiffElement(Added added) {
         if (added.isIndent()) {
             addIndent();
@@ -908,7 +1345,10 @@ public class Difference {
             if (addedTextElement.isNewline()) {
                 used = true;
             }
-            nodeText.addElement(originalIndex++, new TokenTextElement(TokenTypes.eolTokenKind()));
+            LineSeparator lineSeparator = node.getLineEndingStyleOrDefault(LineSeparator.SYSTEM);
+            nodeText.addElement(
+                    originalIndex++,
+                    new TokenTextElement(TokenTypes.eolTokenKind(lineSeparator), lineSeparator.asRawString()));
             // This remove the space in "{ }" when adding a new line
             while (originalIndex >= 2 && originalElements.get(originalIndex - 2).isSpaceOrTab()) {
                 originalElements.remove(originalIndex - 2);
@@ -938,7 +1378,9 @@ public class Difference {
             boolean isFirstElement = originalIndex == 0;
             boolean previousIsWhiteSpace = originalIndex > 0
                     && nodeText.getTextElement(originalIndex - 1).isWhiteSpace();
+            // A comment that starts its line belongs to the next node, if any
             boolean commentIsBeforeAddedElement = currentIsAComment
+                    && !(startsLine(originalIndex) && isFollowedByNode(originalIndex))
                     && addedTextElement.getRange().isPresent()
                     && nodeText.getTextElement(originalIndex)
                             .getRange()
