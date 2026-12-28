@@ -22,11 +22,11 @@ package com.github.javaparser.printer.lexicalpreservation;
 
 import com.github.javaparser.Range;
 import com.github.javaparser.ast.Node;
-import com.github.javaparser.ast.comments.Comment;
 import java.util.Optional;
+import java.util.function.UnaryOperator;
 
 /**
- * Represent the position of a child node in the NodeText of its parent.
+ * Represent the position of a child node in the NodeText of its parent. A comment is a {@link CommentTextElement}.
  */
 public class ChildTextElement extends TextElement {
 
@@ -38,7 +38,9 @@ public class ChildTextElement extends TextElement {
 
     @Override
     public String expand() {
-        return LexicalPreservingPrinter.print(child);
+        LexicalPreservingVisitor visitor = new LexicalPreservingVisitor();
+        accept(visitor);
+        return visitor.toString();
     }
 
     public Node getChild() {
@@ -56,7 +58,7 @@ public class ChildTextElement extends TextElement {
     }
 
     NodeText getNodeTextForWrappedNode() {
-        return LexicalPreservingPrinter.getOrCreateNodeText(child);
+        return NodeTextProvider.getOrCreateNodeText(child);
     }
 
     @Override
@@ -94,7 +96,7 @@ public class ChildTextElement extends TextElement {
 
     @Override
     public boolean isComment() {
-        return child instanceof Comment;
+        return false;
     }
 
     @Override
@@ -130,6 +132,11 @@ public class ChildTextElement extends TextElement {
     @Override
     Optional<Range> getRange() {
         return child.getRange();
+    }
+
+    @Override
+    ChildTextElement copyForClone(UnaryOperator<Node> clones) {
+        return new ChildTextElement(clones.apply(child));
     }
 
     @Override

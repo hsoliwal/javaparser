@@ -39,7 +39,6 @@ import com.github.javaparser.ast.visitor.VoidVisitor;
 import com.github.javaparser.printer.configuration.PrettyPrinterConfiguration;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -52,8 +51,6 @@ import java.util.stream.Collectors;
  */
 @Deprecated
 public class PrettyPrintVisitor implements VoidVisitor<Void> {
-
-    private static Pattern RTRIM = Pattern.compile("\\s+$");
 
     protected PrettyPrinterConfiguration configuration;
 
@@ -371,6 +368,7 @@ public class PrettyPrintVisitor implements VoidVisitor<Void> {
         printModifiers(n.getModifiers());
         printer.print("record ");
         n.getName().accept(this, arg);
+        printTypeParameters(n.getTypeParameters(), arg);
         printer.print("(");
         if (!isNullOrEmpty(n.getParameters())) {
             for (final Iterator<Parameter> i = n.getParameters().iterator(); i.hasNext(); ) {
@@ -382,7 +380,6 @@ public class PrettyPrintVisitor implements VoidVisitor<Void> {
             }
         }
         printer.print(")");
-        printTypeParameters(n.getTypeParameters(), arg);
         if (!n.getImplementedTypes().isEmpty()) {
             printer.print(" implements ");
             for (final Iterator<ClassOrInterfaceType> i =
@@ -775,7 +772,7 @@ public class PrettyPrintVisitor implements VoidVisitor<Void> {
         if (n.getPattern().isPresent()) {
             n.getPattern().get().accept(this, arg);
         } else {
-            n.getType().accept(this, arg);
+            n.getType().ifPresent(type -> type.accept(this, arg));
         }
     }
 
@@ -1713,8 +1710,7 @@ public class PrettyPrintVisitor implements VoidVisitor<Void> {
         if (configuration.isIgnoreComments()) {
             return;
         }
-        printer.print(n.getHeader())
-                .println(normalizeEolInTextBlock(RTRIM.matcher(n.getContent()).replaceAll(""), ""));
+        printer.print(n.getHeader()).println(trimTrailingSpaces(normalizeEolInTextBlock(n.getContent(), "")));
     }
 
     @Override

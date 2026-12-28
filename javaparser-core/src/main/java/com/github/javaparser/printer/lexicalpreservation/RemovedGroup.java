@@ -167,9 +167,15 @@ final class RemovedGroup implements Iterable<Removed> {
             LexicalDifferenceCalculator.CsmChild csmChild =
                     (LexicalDifferenceCalculator.CsmChild) startElement.getElement();
             Node child = csmChild.getChild();
-            Optional<TokenRange> tokenRange = child.getTokenRange();
+            Optional<TokenRange> tokenRange =
+                    child.getTokenRange().map(range -> withCommentOnTheSameLine(child, range));
             if (tokenRange.isPresent()) {
                 hasOnlyWhitespace = hasOnlyWhitespaceFunction.apply(tokenRange.get());
+            } else {
+                // A node built in code has no tokens, so the rest of its line cannot be read in the source code. If an
+                // end of line is removed with the node, the node had a line of its own: the whole line is removed,
+                // otherwise its indentation would be left in front of the next line, for example of a closing brace.
+                hasOnlyWhitespace = removedList.stream().anyMatch(Removed::isNewLine);
             }
         } else if (startElement.isToken()) {
             CsmToken token = (CsmToken) startElement.getElement();
@@ -178,6 +184,22 @@ final class RemovedGroup implements Iterable<Removed> {
             }
         }
         return hasOnlyWhitespace;
+    }
+
+    /*
+     * Extends the tokens of the node to its comment when the comment is written in front of it on the same line: the
+     * comment is removed with the node, so it is not something else left on the line.
+     */
+    private static TokenRange withCommentOnTheSameLine(Node node, TokenRange tokenRange) {
+        return node.getComment()
+                .filter(comment -> comment.hasRange() && node.hasRange())
+                .filter(comment ->
+                        comment.getEnd().get().isBefore(node.getBegin().get())
+                                && comment.getEnd().get().line
+                                        == node.getBegin().get().line)
+                .flatMap(Node::getTokenRange)
+                .map(commentRange -> tokenRange.withBegin(commentRange.getBegin()))
+                .orElse(tokenRange);
     }
 
     private boolean hasOnlyWhiteSpaceForTokenFunction(

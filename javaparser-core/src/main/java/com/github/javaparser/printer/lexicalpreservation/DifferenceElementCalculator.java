@@ -21,8 +21,6 @@
 package com.github.javaparser.printer.lexicalpreservation;
 
 import com.github.javaparser.ast.Node;
-import com.github.javaparser.ast.body.VariableDeclarator;
-import com.github.javaparser.ast.type.Type;
 import com.github.javaparser.printer.concretesyntaxmodel.*;
 import com.github.javaparser.printer.lexicalpreservation.LexicalDifferenceCalculator.CalculatedSyntaxModel;
 import com.github.javaparser.printer.lexicalpreservation.LexicalDifferenceCalculator.CsmChild;
@@ -48,18 +46,9 @@ class DifferenceElementCalculator {
         public boolean equals(Object other) {
             if (other == null || !(other instanceof ChildPositionInfo)) return false;
             ChildPositionInfo cpi = (ChildPositionInfo) other;
-            // verify that the node content and the position are equal
-            // because we can have nodes with the same content but in different lines
-            // in this case we consider that nodes are not equals
-            // If the nodes have no declared position they are considered equal.
-            return this.node.equals(cpi.node)
-                    && (this.node.hasRange() == false && cpi.node.hasRange() == false
-                            || (this.node.hasRange()
-                                    && cpi.node.hasRange()
-                                    && this.node
-                                            .getRange()
-                                            .get()
-                                            .contains(cpi.node.getRange().get())));
+            // The nodes are compared by identity, because several nodes can have the same content,
+            // and the clone of a node has the same position too
+            return this.node == cpi.node;
         }
 
         @Override
@@ -73,7 +62,7 @@ class DifferenceElementCalculator {
             if (b instanceof CsmChild) {
                 CsmChild childA = (CsmChild) a;
                 CsmChild childB = (CsmChild) b;
-                return childA.getChild().equals(childB.getChild());
+                return childA.getChild() == childB.getChild();
             }
             if (b instanceof CsmToken) {
                 return false;
@@ -273,40 +262,6 @@ class DifferenceElementCalculator {
         return elements;
     }
 
-    private void considerRemoval(NodeText nodeTextForChild, List<DifferenceElement> elements) {
-        for (TextElement el : nodeTextForChild.getElements()) {
-            if (el instanceof ChildTextElement) {
-                ChildTextElement cte = (ChildTextElement) el;
-                considerRemoval(LexicalPreservingPrinter.getOrCreateNodeText(cte.getChild()), elements);
-            } else if (el instanceof TokenTextElement) {
-                TokenTextElement tte = (TokenTextElement) el;
-                elements.add(new Removed(new CsmToken(tte.getTokenKind(), tte.getText())));
-            } else {
-                throw new UnsupportedOperationException(el.toString());
-            }
-        }
-    }
-
-    private int considerRemoval(CsmElement removedElement, int originalIndex, List<DifferenceElement> elements) {
-        boolean dealtWith = false;
-        if (removedElement instanceof CsmChild) {
-            CsmChild removedChild = (CsmChild) removedElement;
-            if (removedChild.getChild() instanceof Type
-                    && removedChild.getChild().getParentNode().isPresent()
-                    && removedChild.getChild().getParentNode().get() instanceof VariableDeclarator) {
-                NodeText nodeTextForChild = LexicalPreservingPrinter.getOrCreateNodeText(removedChild.getChild());
-                considerRemoval(nodeTextForChild, elements);
-                originalIndex++;
-                dealtWith = true;
-            }
-        }
-        if (!dealtWith) {
-            elements.add(new Removed(removedElement));
-            originalIndex++;
-        }
-        return originalIndex;
-    }
-
     private List<DifferenceElement> calculateImpl(
             LexicalDifferenceCalculator.CalculatedSyntaxModel original,
             LexicalDifferenceCalculator.CalculatedSyntaxModel after) {
@@ -332,8 +287,8 @@ class DifferenceElementCalculator {
         do {
             // elements remain only in the original sequence everything left must be marked as removed.
             if (originalIndex < original.elements.size() && afterIndex >= after.elements.size()) {
-                CsmElement removedElement = original.elements.get(originalIndex);
-                originalIndex = considerRemoval(removedElement, originalIndex, elements);
+                elements.add(new Removed(original.elements.get(originalIndex)));
+                originalIndex++;
                 // elements remain only in the "after" sequence everything left must be marked as added.
             } else if (originalIndex >= original.elements.size() && afterIndex < after.elements.size()) {
                 elements.add(new Added(after.elements.get(afterIndex)));
@@ -366,7 +321,8 @@ class DifferenceElementCalculator {
                     }
                 } else if (replacement(nextOriginal, nextAfter)) {
                     // The two elements represent a replacement: remove the old one and add the new one.
-                    originalIndex = considerRemoval(nextOriginal, originalIndex, elements);
+                    elements.add(new Removed(nextOriginal));
+                    originalIndex++;
                     elements.add(new Added(nextAfter));
                     afterIndex++;
                     // Ambiguous case: it could be either an addition or a removal.
