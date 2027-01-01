@@ -765,8 +765,8 @@ public abstract class GenericVisitorAdapter<R, A> implements GenericVisitor<R, A
             result = n.getPattern().get().accept(this, arg);
             if (result != null) return result;
         }
-        {
-            result = n.getType().accept(this, arg);
+        if (n.getType().isPresent()) {
+            result = n.getType().get().accept(this, arg);
             if (result != null) return result;
         }
         if (n.getComment().isPresent()) {
@@ -1820,6 +1820,10 @@ public abstract class GenericVisitorAdapter<R, A> implements GenericVisitor<R, A
     @Override
     public R visit(final TypePatternExpr n, final A arg) {
         R result;
+        {
+            result = n.getAnnotations().accept(this, arg);
+            if (result != null) return result;
+        }
         {
             result = n.getModifiers().accept(this, arg);
             if (result != null) return result;

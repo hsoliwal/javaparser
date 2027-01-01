@@ -39,7 +39,6 @@ import com.github.javaparser.ast.visitor.VoidVisitor;
 import com.github.javaparser.printer.configuration.PrettyPrinterConfiguration;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -52,8 +51,6 @@ import java.util.stream.Collectors;
  */
 @Deprecated
 public class PrettyPrintVisitor implements VoidVisitor<Void> {
-
-    private static Pattern RTRIM = Pattern.compile("\\s+$");
 
     protected PrettyPrinterConfiguration configuration;
 
@@ -371,6 +368,7 @@ public class PrettyPrintVisitor implements VoidVisitor<Void> {
         printModifiers(n.getModifiers());
         printer.print("record ");
         n.getName().accept(this, arg);
+        printTypeParameters(n.getTypeParameters(), arg);
         printer.print("(");
         if (!isNullOrEmpty(n.getParameters())) {
             for (final Iterator<Parameter> i = n.getParameters().iterator(); i.hasNext(); ) {
@@ -382,7 +380,6 @@ public class PrettyPrintVisitor implements VoidVisitor<Void> {
             }
         }
         printer.print(")");
-        printTypeParameters(n.getTypeParameters(), arg);
         if (!n.getImplementedTypes().isEmpty()) {
             printer.print(" implements ");
             for (final Iterator<ClassOrInterfaceType> i =
@@ -775,12 +772,13 @@ public class PrettyPrintVisitor implements VoidVisitor<Void> {
         if (n.getPattern().isPresent()) {
             n.getPattern().get().accept(this, arg);
         } else {
-            n.getType().accept(this, arg);
+            n.getType().ifPresent(type -> type.accept(this, arg));
         }
     }
 
     @Override
     public void visit(final TypePatternExpr n, final Void arg) {
+        printAnnotations(n.getAnnotations(), false, arg);
         printModifiers(n.getModifiers());
         n.getType().accept(this, arg);
         printer.print(" ");
@@ -1713,8 +1711,7 @@ public class PrettyPrintVisitor implements VoidVisitor<Void> {
         if (configuration.isIgnoreComments()) {
             return;
         }
-        printer.print(n.getHeader())
-                .println(normalizeEolInTextBlock(RTRIM.matcher(n.getContent()).replaceAll(""), ""));
+        printer.print(n.getHeader()).println(trimTrailingSpaces(normalizeEolInTextBlock(n.getContent(), "")));
     }
 
     @Override
@@ -1742,18 +1739,15 @@ public class PrettyPrintVisitor implements VoidVisitor<Void> {
         if (configuration.isIgnoreComments()) {
             return;
         }
-        final String commentContent = normalizeEolInTextBlock(n.getContent(), configuration.getEndOfLineCharacter());
-        String[] lines = commentContent.split("\\R");
-        for (int i = 0; i < (lines.length - 1); i++) {
-            printer.print(n.getHeader());
-            printer.print(lines[i]);
-            // Avoids introducing indentation in markdown comments. ie: do not use println() as it would trigger
-            // indentation
-            // at the next print call.
-            printer.print(configuration.getEndOfLineCharacter());
+        for (String line : n.getContent().split("\\R")) {
+            if (line.trim().isEmpty()) {
+                // No indentation on a blank line
+                printer.println();
+            } else {
+                // The printer indents every line, in place of the indentation of the source
+                printer.println(line.replaceFirst("^[ \\t]+", ""));
+            }
         }
-        printer.print(n.getHeader());
-        printer.println(lines[lines.length - 1]);
     }
 
     @Override

@@ -573,9 +573,10 @@ public class ModifierVisitor<A> implements GenericVisitor<Visitable, A> {
         Expression expression = (Expression) n.getExpression().accept(this, arg);
         PatternExpr pattern =
                 n.getPattern().map(s -> (PatternExpr) s.accept(this, arg)).orElse(null);
-        ReferenceType type = (ReferenceType) n.getType().accept(this, arg);
+        ReferenceType type =
+                n.getType().map(s -> (ReferenceType) s.accept(this, arg)).orElse(null);
         Comment comment = n.getComment().map(s -> (Comment) s.accept(this, arg)).orElse(null);
-        if (expression == null || type == null) return null;
+        if (expression == null) return null;
         n.setExpression(expression);
         n.setPattern(pattern);
         n.setType(type);
@@ -1303,11 +1304,13 @@ public class ModifierVisitor<A> implements GenericVisitor<Visitable, A> {
 
     @Override
     public Visitable visit(final TypePatternExpr n, final A arg) {
+        NodeList<AnnotationExpr> annotations = modifyList(n.getAnnotations(), arg);
         NodeList<Modifier> modifiers = modifyList(n.getModifiers(), arg);
         SimpleName name = (SimpleName) n.getName().accept(this, arg);
         Type type = (Type) n.getType().accept(this, arg);
         Comment comment = n.getComment().map(s -> (Comment) s.accept(this, arg)).orElse(null);
         if (name == null || type == null) return null;
+        n.setAnnotations(annotations);
         n.setModifiers(modifiers);
         n.setName(name);
         n.setType(type);

@@ -272,7 +272,7 @@ public class NoCommentHashCodeVisitor implements GenericVisitor<Integer, Void> {
     public Integer visit(final InstanceOfExpr n, final Void arg) {
         return (n.getExpression().accept(this, arg)) * 31
                 + (n.getPattern().isPresent() ? n.getPattern().get().accept(this, arg) : 0) * 31
-                + (n.getType().accept(this, arg));
+                + (n.getType().isPresent() ? n.getType().get().accept(this, arg) : 0);
     }
 
     public Integer visit(final IntegerLiteralExpr n, final Void arg) {
@@ -575,7 +575,8 @@ public class NoCommentHashCodeVisitor implements GenericVisitor<Integer, Void> {
 
     @Override
     public Integer visit(final TypePatternExpr n, final Void arg) {
-        return (n.getModifiers().accept(this, arg)) * 31
+        return (n.getAnnotations().accept(this, arg)) * 31
+                + (n.getModifiers().accept(this, arg)) * 31
                 + (n.getName().accept(this, arg)) * 31
                 + (n.getType().accept(this, arg));
     }

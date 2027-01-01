@@ -45,14 +45,11 @@ import com.github.javaparser.printer.configuration.PrinterConfiguration;
 import com.github.javaparser.printer.configuration.imports.DefaultImportOrderingStrategy;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.regex.Pattern;
 
 /**
  * Outputs the AST as formatted Java source code.
  */
 public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
-
-    private static Pattern RTRIM = Pattern.compile("\\s+$");
 
     /**
      * The printer configuration.
@@ -864,12 +861,13 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
         if (n.getPattern().isPresent()) {
             n.getPattern().get().accept(this, arg);
         } else {
-            n.getType().accept(this, arg);
+            n.getType().ifPresent(type -> type.accept(this, arg));
         }
     }
 
     @Override
     public void visit(final TypePatternExpr n, final Void arg) {
+        printAnnotations(n.getAnnotations(), false, arg);
         printModifiers(n.getModifiers());
         n.getType().accept(this, arg);
         printer.print(" ");
@@ -1810,8 +1808,7 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
         if (!getOption(ConfigOption.PRINT_COMMENTS).isPresent()) {
             return;
         }
-        printer.print(n.getHeader())
-                .println(normalizeEolInTextBlock(RTRIM.matcher(n.getContent()).replaceAll(""), ""));
+        printer.print(n.getHeader()).println(trimTrailingSpaces(normalizeEolInTextBlock(n.getContent(), "")));
     }
 
     @Override
@@ -1841,20 +1838,15 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
         if (!getOption(ConfigOption.PRINT_COMMENTS).isPresent()) {
             return;
         }
-        final String commentContent = normalizeEolInTextBlock(
-                n.getContent(),
-                getOption(ConfigOption.END_OF_LINE_CHARACTER).get().asString());
-        String[] lines = commentContent.split("\\R");
-        for (int i = 0; i < (lines.length - 1); i++) {
-            printer.print(n.getHeader());
-            printer.print(lines[i]);
-            // Avoids introducing indentation in markdown comments. ie: do not use println() as it would trigger
-            // indentation
-            // at the next print call.
-            printer.print(getOption(ConfigOption.END_OF_LINE_CHARACTER).get().asValue());
+        for (String line : n.getContent().split("\\R")) {
+            if (line.trim().isEmpty()) {
+                // No indentation on a blank line
+                printer.println();
+            } else {
+                // The printer indents every line, in place of the indentation of the source
+                printer.println(line.replaceFirst("^[ \\t]+", ""));
+            }
         }
-        printer.print(n.getHeader());
-        printer.println(lines[lines.length - 1]);
     }
 
     @Override

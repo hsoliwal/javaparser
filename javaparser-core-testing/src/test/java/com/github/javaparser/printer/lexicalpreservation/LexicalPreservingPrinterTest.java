@@ -93,7 +93,7 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
 
         ClassOrInterfaceDeclaration classA = cu.getClassByName("A").get();
         FieldDeclaration fd = classA.getFieldByName("i").get();
-        NodeText nodeText = LexicalPreservingPrinter.getOrCreateNodeText(fd);
+        NodeText nodeText = NodeTextProvider.getOrCreateNodeText(fd);
         assertEquals(
                 Arrays.asList("int", " ", "i", ";"),
                 nodeText.getElements().stream().map(TextElement::expand).collect(Collectors.toList()));
@@ -107,7 +107,7 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
         ClassOrInterfaceDeclaration classA = cu.getClassByName("A").get();
         FieldDeclaration fd = classA.getFieldByName("i").get();
         VariableDeclarator vd = fd.getVariables().get(0);
-        NodeText nodeText = LexicalPreservingPrinter.getOrCreateNodeText(vd);
+        NodeText nodeText = NodeTextProvider.getOrCreateNodeText(vd);
         assertEquals(
                 Arrays.asList("i"),
                 nodeText.getElements().stream().map(TextElement::expand).collect(Collectors.toList()));
@@ -120,7 +120,7 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
 
         ClassOrInterfaceDeclaration classA = cu.getClassByName("A").get();
         MethodDeclaration md = classA.getMethodsByName("foo").get(0);
-        NodeText nodeText = LexicalPreservingPrinter.getOrCreateNodeText(md);
+        NodeText nodeText = NodeTextProvider.getOrCreateNodeText(md);
         assertEquals(
                 Arrays.asList("void", " ", "foo", "(", "int p1", ",", " ", "float p2", ")", " ", "{ }"),
                 nodeText.getElements().stream().map(TextElement::expand).collect(Collectors.toList()));
@@ -134,7 +134,7 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
         ClassOrInterfaceDeclaration classA = cu.getClassByName("A").get();
         MethodDeclaration md = classA.getMethodsByName("foo").get(0);
         Parameter p1 = md.getParameterByName("p1").get();
-        NodeText nodeText = LexicalPreservingPrinter.getOrCreateNodeText(p1);
+        NodeText nodeText = NodeTextProvider.getOrCreateNodeText(p1);
         assertEquals(
                 Arrays.asList("int", " ", "p1"),
                 nodeText.getElements().stream().map(TextElement::expand).collect(Collectors.toList()));
@@ -148,7 +148,7 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
         ClassOrInterfaceDeclaration classA = cu.getClassByName("A").get();
         MethodDeclaration md = classA.getMethodsByName("foo").get(0);
         Parameter p1 = md.getParameterByName("p1").get();
-        NodeText nodeText = LexicalPreservingPrinter.getOrCreateNodeText(p1);
+        NodeText nodeText = NodeTextProvider.getOrCreateNodeText(p1);
         assertEquals(
                 Arrays.asList("@Nullable", " ", "String", " ", "p1"),
                 nodeText.getElements().stream().map(TextElement::expand).collect(Collectors.toList()));
@@ -162,7 +162,7 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
         ClassOrInterfaceDeclaration classA = cu.getClassByName("A").get();
         MethodDeclaration md = classA.getMethodsByName("foo").get(0);
         Type p1 = md.getType().asClassOrInterfaceType().getTypeArguments().get().get(0);
-        NodeText nodeText = LexicalPreservingPrinter.getOrCreateNodeText(p1);
+        NodeText nodeText = NodeTextProvider.getOrCreateNodeText(p1);
         assertEquals(
                 Arrays.asList("String"),
                 nodeText.getElements().stream().map(TextElement::expand).collect(Collectors.toList()));
@@ -176,9 +176,9 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
         ClassOrInterfaceDeclaration classA = cu.getClassByName("A").get();
         MethodDeclaration md = classA.getMethodsByName("foo").get(0);
         Type p1 = md.getType();
-        NodeText nodeText = LexicalPreservingPrinter.getOrCreateNodeText(p1);
+        NodeText nodeText = NodeTextProvider.getOrCreateNodeText(p1);
         assertEquals(
-                Arrays.asList("Set", "<", "@", "Nullable", " ", "String", ">"),
+                Arrays.asList("Set", "<", "@Nullable String", ">"),
                 nodeText.getElements().stream().map(TextElement::expand).collect(Collectors.toList()));
     }
 
@@ -191,7 +191,7 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
         MethodDeclaration md = classA.getMethodsByName("foo").get(0);
         Parameter p1 = md.getParameterByName("p1").get();
         Type t = p1.getType();
-        NodeText nodeText = LexicalPreservingPrinter.getOrCreateNodeText(t);
+        NodeText nodeText = NodeTextProvider.getOrCreateNodeText(t);
         assertEquals(
                 Arrays.asList("int"),
                 nodeText.getElements().stream().map(TextElement::expand).collect(Collectors.toList()));
@@ -203,7 +203,7 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
         considerCode(code);
 
         ImportDeclaration imp = (ImportDeclaration) cu.getChildNodes().get(0);
-        NodeText nodeText = LexicalPreservingPrinter.getOrCreateNodeText(imp);
+        NodeText nodeText = NodeTextProvider.getOrCreateNodeText(imp);
         assertEquals(
                 Arrays.asList("import", " ", "a.b.c.D", ";", ""),
                 nodeText.getElements().stream().map(TextElement::expand).collect(Collectors.toList()));
@@ -227,10 +227,14 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
                 cu.getClassByName("A").get().getFieldByName("result").get();
         Node t = field.getCommonType();
         Node t2 = field.getVariable(0).getType();
-        NodeText nodeText = LexicalPreservingPrinter.getOrCreateNodeText(field);
+        NodeText nodeText = NodeTextProvider.getOrCreateNodeText(field);
         assertEquals(
-                Arrays.asList("ParseResult", "<", "T", ">", " ", "result", ";"),
+                Arrays.asList("ParseResult<T>", " ", "result", ";"),
                 nodeText.getElements().stream().map(TextElement::expand).collect(Collectors.toList()));
+        NodeText typeNodeText = NodeTextProvider.getOrCreateNodeText(t);
+        assertEquals(
+                Arrays.asList("ParseResult", "<", "T", ">"),
+                typeNodeText.getElements().stream().map(TextElement::expand).collect(Collectors.toList()));
     }
 
     @Test
@@ -240,7 +244,7 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
 
         AnnotationDeclaration ad =
                 cu.getAnnotationDeclarationByName("ClassPreamble").get();
-        NodeText nodeText = LexicalPreservingPrinter.getOrCreateNodeText(ad);
+        NodeText nodeText = NodeTextProvider.getOrCreateNodeText(ad);
         assertEquals(
                 Arrays.asList(
                         "public",
@@ -267,7 +271,7 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
         AnnotationDeclaration ad =
                 cu.getAnnotationDeclarationByName("ClassPreamble").get();
         AnnotationMemberDeclaration md = (AnnotationMemberDeclaration) ad.getMember(0);
-        NodeText nodeText = LexicalPreservingPrinter.getOrCreateNodeText(md);
+        NodeText nodeText = NodeTextProvider.getOrCreateNodeText(md);
         assertEquals(
                 Arrays.asList("String", " ", "author", "(", ")", ";"),
                 nodeText.getElements().stream().map(TextElement::expand).collect(Collectors.toList()));
@@ -281,7 +285,7 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
         AnnotationDeclaration ad =
                 cu.getAnnotationDeclarationByName("ClassPreamble").get();
         AnnotationMemberDeclaration md = (AnnotationMemberDeclaration) ad.getMember(0);
-        NodeText nodeText = LexicalPreservingPrinter.getOrCreateNodeText(md);
+        NodeText nodeText = NodeTextProvider.getOrCreateNodeText(md);
         assertEquals(
                 Arrays.asList("String[]", " ", "author", "(", ")", ";"),
                 nodeText.getElements().stream().map(TextElement::expand).collect(Collectors.toList()));
@@ -296,7 +300,7 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
                 cu.getAnnotationDeclarationByName("ClassPreamble").get();
         AnnotationMemberDeclaration md = ad.getMember(0).asAnnotationMemberDeclaration();
         Type type = md.getType();
-        NodeText nodeText = LexicalPreservingPrinter.getOrCreateNodeText(type);
+        NodeText nodeText = NodeTextProvider.getOrCreateNodeText(type);
         assertEquals(
                 Arrays.asList("String", "[", "]"),
                 nodeText.getElements().stream().map(TextElement::expand).collect(Collectors.toList()));
@@ -310,7 +314,7 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
                 .get()
                 .getMember(5)
                 .asAnnotationMemberDeclaration();
-        NodeText nodeText = LexicalPreservingPrinter.getOrCreateNodeText(md);
+        NodeText nodeText = NodeTextProvider.getOrCreateNodeText(md);
         assertEquals(
                 Arrays.asList("String[]", " ", "reviewers", "(", ")", ";"),
                 nodeText.getElements().stream().map(TextElement::expand).collect(Collectors.toList()));
@@ -322,7 +326,7 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
 
         ArrayCreationExpr arrayCreationExpr = expression.asArrayCreationExpr();
         ArrayCreationLevel arrayCreationLevel = arrayCreationExpr.getLevels().get(0);
-        NodeText nodeText = LexicalPreservingPrinter.getOrCreateNodeText(arrayCreationLevel);
+        NodeText nodeText = NodeTextProvider.getOrCreateNodeText(arrayCreationLevel);
         assertEquals(
                 Arrays.asList("[", "]"),
                 nodeText.getElements().stream()
@@ -337,7 +341,7 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
 
         ArrayCreationExpr arrayCreationExpr = expression.asArrayCreationExpr();
         ArrayCreationLevel arrayCreationLevel = arrayCreationExpr.getLevels().get(0);
-        NodeText nodeText = LexicalPreservingPrinter.getOrCreateNodeText(arrayCreationLevel);
+        NodeText nodeText = NodeTextProvider.getOrCreateNodeText(arrayCreationLevel);
         assertEquals(
                 Arrays.asList("[", "123", "]"),
                 nodeText.getElements().stream()
@@ -354,7 +358,7 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
     void findIndentationForAnnotationMemberDeclarationWithoutComment() throws IOException {
         considerExample("AnnotationDeclaration_Example3_original");
         Node node = cu.getAnnotationDeclarationByName("ClassPreamble").get().getMember(4);
-        List<TextElement> indentation = LexicalPreservingPrinter.findIndentation(node);
+        List<TextElement> indentation = NodeTextProvider.findIndentation(node);
         assertEquals(
                 Arrays.asList(" ", " ", " "),
                 indentation.stream().map(TextElement::expand).collect(Collectors.toList()));
@@ -364,7 +368,7 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
     void findIndentationForAnnotationMemberDeclarationWithComment() throws IOException {
         considerExample("AnnotationDeclaration_Example3_original");
         Node node = cu.getAnnotationDeclarationByName("ClassPreamble").get().getMember(5);
-        List<TextElement> indentation = LexicalPreservingPrinter.findIndentation(node);
+        List<TextElement> indentation = NodeTextProvider.findIndentation(node);
         assertEquals(
                 Arrays.asList(" ", " ", " "),
                 indentation.stream().map(TextElement::expand).collect(Collectors.toList()));
@@ -763,7 +767,8 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
         cu.getClassByName("ASimpleClass").get().setName("MyRenamedClass");
         MethodDeclaration setter = cu.getClassByName("MyRenamedClass").get().addMethod("setAField", PUBLIC);
         assertEquals(
-                "public void setAField() {" + LineSeparator.SYSTEM + "    }", LexicalPreservingPrinter.print(setter));
+                "public void setAField() {" + cu.getLineEndingStyleOrDefault(LineSeparator.SYSTEM) + "    }",
+                LexicalPreservingPrinter.print(setter));
     }
 
     @Test
@@ -795,10 +800,8 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
                 .get()
                 .getMethodsByName("setAField")
                 .get(0);
-        assertEquals(4, LexicalPreservingPrinter.findIndentation(setter).size());
-        assertEquals(
-                4,
-                LexicalPreservingPrinter.findIndentation(setter.getBody().get()).size());
+        assertEquals(4, NodeTextProvider.findIndentation(setter).size());
+        assertEquals(4, NodeTextProvider.findIndentation(setter.getBody().get()).size());
     }
 
     @Test
@@ -809,13 +812,11 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
                 .get()
                 .getMethodsByName("setAField")
                 .get(0);
-        assertEquals(4, LexicalPreservingPrinter.findIndentation(setter).size());
-        assertEquals(
-                4,
-                LexicalPreservingPrinter.findIndentation(setter.getBody().get()).size());
+        assertEquals(4, NodeTextProvider.findIndentation(setter).size());
+        assertEquals(4, NodeTextProvider.findIndentation(setter.getBody().get()).size());
         assertEquals(
                 8,
-                LexicalPreservingPrinter.findIndentation(setter.getBody().get().getStatement(0))
+                NodeTextProvider.findIndentation(setter.getBody().get().getStatement(0))
                         .size());
     }
 
@@ -959,8 +960,7 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
         assertTrue(nodeText.getElements().get(index++).isToken(GeneratedJavaParserConstants.RBRACE));
         assertEquals(index, nodeText.getElements().size());
 
-        nodeText = LexicalPreservingPrinter.getOrCreateNodeText(
-                setter.getBody().get().getStatement(0));
+        nodeText = NodeTextProvider.getOrCreateNodeText(setter.getBody().get().getStatement(0));
         index = 0;
         assertTrue(nodeText.getElements().get(index++).isChildOfClass(AssignExpr.class));
         assertTrue(nodeText.getElements().get(index++).isToken(GeneratedJavaParserConstants.SEMICOLON));
@@ -1960,5 +1960,115 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
         assertTrue(result.getProblems().get(0).getLocation().isPresent());
         LexicalPreservingPrinter.setup(parsed);
         assertEquals(code, LexicalPreservingPrinter.print(parsed));
+    }
+
+    // issue 5174: an added member that carries an annotation is printed at column zero, because the
+    // elements of the CsmMix holding the annotation and the modifiers were interpreted one at a
+    // time and the indentation pending after the annotation was lost.
+    @Test
+    void issue5174_addedAnnotatedMemberKeepsIndentation() {
+        considerCode("class Foo {\n\n    void existing() {\n    }\n}\n");
+        MethodDeclaration added = new MethodDeclaration();
+        added.setName("added");
+        added.setType("void");
+        added.addModifier(Modifier.Keyword.PUBLIC);
+        added.addMarkerAnnotation("Deprecated");
+        added.setBody(new BlockStmt());
+        cu.getClassByName("Foo").get().addMember(added);
+
+        assertEqualsStringIgnoringEol(
+                String.join(
+                        "\n",
+                        "class Foo {",
+                        "",
+                        "    void existing() {",
+                        "    }",
+                        "",
+                        "    @Deprecated",
+                        "    public void added() {",
+                        "    }",
+                        "}",
+                        ""),
+                LexicalPreservingPrinter.print(cu));
+    }
+
+    // Same cause: the prologue of interpret ran once per element of the mix, so the comment of an
+    // added member was inserted once per element instead of once.
+    @Test
+    void issue5174_addedMemberWithCommentKeepsTheCommentOnce() {
+        considerCode("class Foo {\n\n    void existing() {\n    }\n}\n");
+        MethodDeclaration added = new MethodDeclaration();
+        added.setName("added");
+        added.setType("void");
+        added.setBody(new BlockStmt());
+        added.addModifier(Modifier.Keyword.PUBLIC);
+        added.setComment(new LineComment(" hello"));
+        cu.getClassByName("Foo").get().addMember(added);
+
+        assertEqualsStringIgnoringEol(
+                String.join(
+                        "\n",
+                        "class Foo {",
+                        "",
+                        "    void existing() {",
+                        "    }",
+                        "",
+                        "    // hello",
+                        "    public void added() {",
+                        "    }",
+                        "}",
+                        ""),
+                LexicalPreservingPrinter.print(cu));
+    }
+
+    // A field declaration also goes through a mix, so an annotated field is affected as well.
+    @Test
+    void issue5174_addedAnnotatedFieldKeepsIndentation() {
+        considerCode("class Foo {\n\n    void existing() {\n    }\n}\n");
+        FieldDeclaration added = new FieldDeclaration();
+        added.addModifier(Modifier.Keyword.PRIVATE);
+        added.addMarkerAnnotation("Deprecated");
+        added.addVariable(new VariableDeclarator(PrimitiveType.intType(), "added"));
+        cu.getClassByName("Foo").get().addMember(added);
+
+        assertEqualsStringIgnoringEol(
+                String.join(
+                        "\n",
+                        "class Foo {",
+                        "",
+                        "    void existing() {",
+                        "    }",
+                        "",
+                        "    @Deprecated",
+                        "    private int added;",
+                        "}",
+                        ""),
+                LexicalPreservingPrinter.print(cu));
+    }
+
+    @Test
+    void genericRecordCanBeModifiedWithLexicalPreservation() {
+        parser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_17);
+        considerCode("record Box<T>(T value) { }");
+        RecordDeclaration record = cu.findFirst(RecordDeclaration.class).get();
+
+        record.setName("Renamed");
+
+        assertEqualsStringIgnoringEol("record Renamed<T>(T value) { }", LexicalPreservingPrinter.print(cu));
+    }
+
+    @Test
+    void genericRecordAcceptsAddedFieldWithLexicalPreservation() {
+        parser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_17);
+        considerCode("record Box<T>(T value) { }");
+        RecordDeclaration record = cu.findFirst(RecordDeclaration.class).get();
+
+        record.addMember(new FieldDeclaration()
+                .addModifier(Modifier.Keyword.PRIVATE)
+                .addVariable(new VariableDeclarator(PrimitiveType.intType(), "extra")));
+
+        assertEqualsStringIgnoringEol(
+                String.join("\n", "record Box<T>(T value) {", "    private int extra;", "}"),
+                LexicalPreservingPrinter.print(cu));
     }
 }

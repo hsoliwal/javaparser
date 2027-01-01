@@ -446,7 +446,7 @@ class HashCodeVisitorTest {
         HashCodeVisitor.hashCode(node);
         verify(node, times(1)).getExpression();
         verify(node, times(1)).getPattern();
-        verify(node, times(1)).getType();
+        verify(node, times(2)).getType();
         verify(node, times(1)).getComment();
     }
 
@@ -724,6 +724,7 @@ class HashCodeVisitorTest {
     void testVisitTypePatternExpr() {
         TypePatternExpr node = spy(new TypePatternExpr());
         HashCodeVisitor.hashCode(node);
+        verify(node, times(1)).getAnnotations();
         verify(node, times(1)).getModifiers();
         verify(node, times(1)).getName();
         verify(node, times(1)).getType();
